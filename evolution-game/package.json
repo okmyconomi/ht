@@ -1,0 +1,20 @@
+{
+  "name": "evolution-game",
+  "version": "2.0.0",
+  "private": true,
+  "description": "进化 - 史前漫剧×文明演进×三国 多人同服合作守夜",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.0.0",
+    "ws": "^8.17.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
+  }
+}

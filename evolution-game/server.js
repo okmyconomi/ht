@@ -22,7 +22,7 @@ const MAP_R = 62;               // 世界半径
 const CORE_R = 9;               // 野生动物禁区半径
 const RALLY_R = 7.5;            // 集合画圈半径（适中不罩屏）
 const MAX_VILLAGERS = 36;       // 村民渲染/实体上限（人口数值可更高）
-const TICK_MS = 50, SNAP_MS = 100, SAVE_MS = 30000;
+const TICK_MS = 50, SNAP_MS = 200, SAVE_MS = 30000; // 快照 5 次/秒（带宽优化，客户端插值平滑）
 
 /* ================= 静态定义 ================= */
 const ERAS = [
@@ -1551,7 +1551,7 @@ function snapshot() {
     players: [...players.values()].map(p => ({ id: p.id, uid: p.uid, name: p.name, role: p.role, soldiers: p.soldiers || 0, x: r1(p.x), z: r1(p.z), dir: r1(p.dir), hp: Math.ceil(p.hp), maxHp: Math.ceil(p.maxHp), title: p.title, act: p.act, kills: p.kills })),
     villagers: villagers.map(v => ({ id: v.id, job: v.job, x: r1(v.x), z: r1(v.z), dir: r1(v.dir), act: v.act, weapon: v.weapon,
       commanderUid: v.commanderUid || null, tgtType: v.target ? v.target.type : null, tgtId: v.target && v.target.id != null ? v.target.id : null })),
-    village: villageRows(),   // 在线+离线已定角色者：名字/职位/在线/分配兵数/猎杀
+    // village 名单不在每份快照全量发，变化时才附带（见 broadcastSnapshots）；新玩家在 welcome 里拿到
     soldierTotal: W.jobs.soldier, assignedSoldiers: assignedSoldiersTotal(),
     animals: animals.map(a => ({ id: a.id, kind: a.kind, x: r1(a.x), z: r1(a.z), dir: r1(a.dir), hp: Math.ceil(a.hp), maxHp: a.maxHp })),
     beasts: beasts.map(b => ({ id: b.id, kind: b.kind, x: r1(b.x), z: r1(b.z), dir: r1(b.dir), hp: Math.ceil(b.hp), maxHp: b.maxHp })),
@@ -1568,9 +1568,15 @@ function snapshot() {
     online: onlineCount(),
   };
 }
-/* 快照按人发：附带自己的 role（selfRole），村子列表共用一份 */
+/* 快照按人发：附带自己的 role（selfRole）。
+   村子名单只在变化时附带一份（在线/职位/分配兵/猎杀变了才发），平时不占带宽；
+   客户端 onSnap 见 m.village 才更新，welcome 里已给新玩家一份当前名单。 */
+let lastVillageJson = null;
 function broadcastSnapshots() {
   const base = snapshot();
+  const village = villageRows();
+  const vj = JSON.stringify(village);
+  if (vj !== lastVillageJson) { base.village = village; lastVillageJson = vj; }
   for (const [ws, p] of players) send(ws, { ...base, selfRole: p.role, myRole: p.role, selfSoldiers: p.soldiers || 0, selfUid: p.uid });
 }
 
@@ -1863,7 +1869,9 @@ const server = http.createServer((req, res) => {
     res.end(data);
   });
 });
-const wss = new WebSocketServer({ server, maxPayload: 64 * 1024 });
+// perMessageDeflate 压缩快照（实测 27.4KB→3.7KB）；threshold 以下小消息不压，省 CPU
+const wss = new WebSocketServer({ server, maxPayload: 64 * 1024,
+  perMessageDeflate: { threshold: 1024, zlibDeflateOptions: { level: 6 } } });
 wss.on('connection', (ws, req) => {
   const ip = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
   let msgCount = 0, windowStart = Date.now();
